@@ -58,6 +58,26 @@ namespace mujoco_ros2_control {
         this->mujoco_model_ = mujoco_model;
         this->mujoco_data_ = mujoco_data;
 
+        const auto effort_source_parameter = hardware_info.hardware_parameters.find("effort_source");
+        if (effort_source_parameter != hardware_info.hardware_parameters.end()) {
+            const auto &source = effort_source_parameter->second;
+            if (source == "actuator" || source == "qfrc_actuator") {
+                effort_source_ = EffortSource::ACTUATOR;
+            } else if (source == "applied" || source == "qfrc_applied") {
+                effort_source_ = EffortSource::APPLIED;
+            } else if (source == "constraint" || source == "qfrc_constraint") {
+                effort_source_ = EffortSource::CONSTRAINT;
+            } else if (source == "external") {
+                effort_source_ = EffortSource::EXTERNAL;
+            } else {
+                RCLCPP_ERROR(
+                    rclcpp::get_logger("mujoco_system"),
+                    "Unknown effort_source '%s'; expected actuator, applied, constraint, or external.",
+                    source.c_str());
+                return false;
+            }
+        }
+
         registerJoints(hardware_info, urdf_model_ptr->joints_);
         sensors_.registerSensors(mujoco_model, hardware_info, state_interfaces_);
 
@@ -402,12 +422,22 @@ namespace mujoco_ros2_control {
             JointData& joint = joint_item.second;
             joint.position = mujoco_data_->qpos[joint.mujoco_qpos_addr];
             joint.velocity = mujoco_data_->qvel[joint.mujoco_dofadr];
-            // Expose the generalized load applied from outside the drive.  In
-            // particular, qfrc_actuator contains our own position-servo torque;
-            // feeding it back as a measured effort makes an admittance
-            // controller interpret gravity hold as an external wrench.
-            joint.effort = mujoco_data_->qfrc_constraint[joint.mujoco_dofadr]
-                         + mujoco_data_->qfrc_applied[joint.mujoco_dofadr];
+            joint.acceleration = mujoco_data_->qacc[joint.mujoco_dofadr];
+            switch (effort_source_) {
+                case EffortSource::ACTUATOR:
+                    joint.effort = mujoco_data_->qfrc_actuator[joint.mujoco_dofadr];
+                    break;
+                case EffortSource::APPLIED:
+                    joint.effort = mujoco_data_->qfrc_applied[joint.mujoco_dofadr];
+                    break;
+                case EffortSource::CONSTRAINT:
+                    joint.effort = mujoco_data_->qfrc_constraint[joint.mujoco_dofadr];
+                    break;
+                case EffortSource::EXTERNAL:
+                    joint.effort = mujoco_data_->qfrc_constraint[joint.mujoco_dofadr]
+                                 + mujoco_data_->qfrc_applied[joint.mujoco_dofadr];
+                    break;
+            }
         }
 
         sensors_.readSensors(mujoco_data_);

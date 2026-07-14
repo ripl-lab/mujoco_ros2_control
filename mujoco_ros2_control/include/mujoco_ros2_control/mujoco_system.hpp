@@ -317,6 +317,9 @@ namespace mujoco_ros2_control {
          */
         std::vector<hardware_interface::CommandInterface> command_interfaces_;
 
+        enum class EffortSource { EXTERNAL, ACTUATOR, APPLIED, CONSTRAINT };
+        EffortSource effort_source_{EffortSource::EXTERNAL};
+
         double pid_control(double kp, double ki, double kd, double error, double last_error, double dt);
 
         MujocoSensors sensors_;
