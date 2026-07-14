@@ -215,6 +215,13 @@ namespace mujoco_ros2_control {
         // Variables
         mjModel *mujoco_model_;  ///< Pointer to the Mujoco model.
         mjData *mujoco_data_;    ///< Pointer to the Mujoco data.
+        int timed_force_actuator_id_{-1};
+        double timed_force_duration_{0.0};
+        double timed_force_start_time_{0.0};
+        double timed_force_start_delay_{0.0};
+        double timed_force_value_{0.0};
+        bool timed_force_started_{false};
+        bool timed_force_released_{false};
 
         // Enums
         /**

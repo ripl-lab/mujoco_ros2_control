@@ -58,6 +58,33 @@ namespace mujoco_ros2_control {
         this->mujoco_model_ = mujoco_model;
         this->mujoco_data_ = mujoco_data;
 
+        const int duration_id = mj_name2id(
+            mujoco_model_, mjOBJ_NUMERIC, "ros2_control_force_duration");
+        const int start_delay_id = mj_name2id(
+            mujoco_model_, mjOBJ_NUMERIC, "ros2_control_force_start_delay");
+        const int force_value_id = mj_name2id(
+            mujoco_model_, mjOBJ_NUMERIC, "ros2_control_force_value");
+        timed_force_actuator_id_ = mj_name2id(
+            mujoco_model_, mjOBJ_ACTUATOR, "force_test_actuator");
+        timed_force_released_ = false;
+        timed_force_started_ = false;
+        if (duration_id >= 0 && start_delay_id >= 0 && force_value_id >= 0 &&
+            timed_force_actuator_id_ >= 0) {
+            timed_force_duration_ = mujoco_model_->numeric_data[
+                mujoco_model_->numeric_adr[duration_id]];
+            timed_force_start_time_ = mujoco_data_->time;
+            timed_force_start_delay_ = mujoco_model_->numeric_data[
+                mujoco_model_->numeric_adr[start_delay_id]];
+            timed_force_value_ = mujoco_model_->numeric_data[
+                mujoco_model_->numeric_adr[force_value_id]];
+            RCLCPP_INFO(
+                rclcpp::get_logger("mujoco_system"),
+                "Force-test actuator will apply after %.3f s for %.3f s of simulation time.",
+                timed_force_start_delay_, timed_force_duration_);
+        } else {
+            timed_force_actuator_id_ = -1;
+        }
+
         const auto effort_source_parameter = hardware_info.hardware_parameters.find("effort_source");
         if (effort_source_parameter != hardware_info.hardware_parameters.end()) {
             const auto &source = effort_source_parameter->second;
@@ -417,6 +444,23 @@ namespace mujoco_ros2_control {
     hardware_interface::return_type MujocoSystem::read(
             const rclcpp::Time &time,
             const rclcpp::Duration &period) {
+        const double force_elapsed = mujoco_data_->time - timed_force_start_time_;
+        if (timed_force_actuator_id_ >= 0 && !timed_force_started_ &&
+            force_elapsed >= timed_force_start_delay_) {
+            mujoco_data_->ctrl[timed_force_actuator_id_] = timed_force_value_;
+            timed_force_started_ = true;
+            RCLCPP_INFO(rclcpp::get_logger("mujoco_system"),
+                "Applied force-test actuator at simulation time %.3f s.", mujoco_data_->time);
+        }
+        if (timed_force_actuator_id_ >= 0 && timed_force_started_ && !timed_force_released_ &&
+            force_elapsed >= timed_force_start_delay_ + timed_force_duration_) {
+            mujoco_data_->ctrl[timed_force_actuator_id_] = 0.0;
+            timed_force_released_ = true;
+            RCLCPP_INFO(
+                rclcpp::get_logger("mujoco_system"),
+                "Released force-test actuator at simulation time %.3f s.",
+                mujoco_data_->time);
+        }
         // read the joint states
         for (auto& joint_item : joints_) {
             JointData& joint = joint_item.second;
