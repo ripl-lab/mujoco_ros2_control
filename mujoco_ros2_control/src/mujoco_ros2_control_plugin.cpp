@@ -89,6 +89,14 @@ MujocoRos2Control::MujocoRos2Control(rclcpp::Node::SharedPtr &node) : nh_(node) 
   real_time_factor_ = params_.real_time_factor;
   pub_clock_frequency_ = params_.clock_publisher_frequency;
 
+  estimated_wrench_sub_ = nh_->create_subscription<geometry_msgs::msg::WrenchStamped>(
+      "/estimated_wrench", rclcpp::SystemDefaultsQoS(),
+      [this](const geometry_msgs::msg::WrenchStamped::SharedPtr msg) {
+        std::lock_guard<std::mutex> lock(estimated_force_mutex_);
+        estimated_force_tool_ = {
+          msg->wrench.force.x, msg->wrench.force.y, msg->wrench.force.z};
+      });
+
   init_mujoco();
 
   init_controller_manager();
@@ -148,6 +156,23 @@ MujocoRos2Control::~MujocoRos2Control()
 
 void MujocoRos2Control::render() {
   if (!show_gui_) return;
+  std::array<double, 3> estimated_force{};
+  {
+    std::lock_guard<std::mutex> lock(estimated_force_mutex_);
+    estimated_force = estimated_force_tool_;
+  }
+  std::array<double, 3> applied_force{};
+  if (params_.visualize_force_arrows && params_.applied_force.size() == 3) {
+    const double time = mjdata_to_render_.time;
+    if (time >= params_.applied_force_start_delay &&
+        time < params_.applied_force_start_delay + params_.applied_force_duration) {
+      std::copy(params_.applied_force.begin(), params_.applied_force.end(), applied_force.begin());
+    }
+  } else {
+    estimated_force = {};
+  }
+  mj_vis_.setForceArrows(
+      params_.force_arrow_body, applied_force, estimated_force, params_.force_arrow_scale);
   mj_vis_.update();
 }
 

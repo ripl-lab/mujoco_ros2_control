@@ -48,6 +48,7 @@
 #define MUJOCO_SIMULATE_GUI_HPP
 
 #include <atomic>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -99,6 +100,11 @@ namespace mujoco_simulate_gui {
          * The actual reset is performed on the sim thread to avoid data races.
          */
         void setResetFlag(std::atomic<bool> *flag) { reset_requested_ = flag; }
+        void setForceArrows(
+            const std::string &body_name,
+            const std::array<double, 3> &applied_world,
+            const std::array<double, 3> &estimated_tool,
+            double scale);
 
         /**
          * Get the instance of the MujocoSimulateGui class.
@@ -161,6 +167,11 @@ namespace mujoco_simulate_gui {
 
         std::chrono::steady_clock::time_point wall_start_ = std::chrono::steady_clock::now();
         double sim_start_time_ = 0.0;
+        std::mutex force_arrow_mutex_;
+        std::string force_arrow_body_ = "end_effector_link";
+        std::array<double, 3> applied_force_world_{{0.0, 0.0, 0.0}};
+        std::array<double, 3> estimated_force_tool_{{0.0, 0.0, 0.0}};
+        double force_arrow_scale_ = 0.5;
     };
 }
 #endif //MUJOCO_SIMULATE_GUI_HPP

@@ -48,3 +48,34 @@ mujoco_ros2_control:
       gt: [ 0.0 ]
     }
   }
+
+  visualize_force_arrows: {
+    type: bool,
+    default_value: false,
+    description: "Draw applied and estimated force arrows in the native MuJoCo GUI."
+  }
+  force_arrow_body: {
+    type: string,
+    default_value: "end_effector_link",
+    description: "MuJoCo body where force arrows are anchored."
+  }
+  force_arrow_scale: {
+    type: double,
+    default_value: 0.05,
+    description: "Native arrow length in metres per newton."
+  }
+  applied_force: {
+    type: double_array,
+    default_value: [0.0, 0.0, 0.0],
+    description: "Applied fixture force expressed in world coordinates."
+  }
+  applied_force_start_delay: {
+    type: double,
+    default_value: 0.0,
+    description: "Simulation time before the applied-force arrow appears."
+  }
+  applied_force_duration: {
+    type: double,
+    default_value: 0.0,
+    description: "Simulation-time duration of the applied-force arrow."
+  }

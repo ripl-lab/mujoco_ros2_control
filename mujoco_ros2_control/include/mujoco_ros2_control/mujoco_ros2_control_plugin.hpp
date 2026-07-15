@@ -52,6 +52,7 @@
 
 // std libraries
 #include <algorithm>
+#include <array>
 #include <fstream>
 #include <string>
 #include <iostream>
@@ -85,6 +86,7 @@
 #include "std_msgs/msg/empty.hpp"
 #include "std_msgs/msg/float64_multi_array.hpp"
 #include "geometry_msgs/msg/pose.hpp"
+#include "geometry_msgs/msg/wrench_stamped.hpp"
 #include "rosgraph_msgs/msg/clock.hpp"
 #include "std_srvs/srv/trigger.hpp"
 
@@ -268,6 +270,9 @@ namespace mujoco_ros2_control
         rclcpp::Time last_update_sim_time_ros_ = rclcpp::Time((int64_t)0, RCL_ROS_TIME); ///< Timestamp of the last update call
         double real_time_factor_; ///< Realtime factor of the simulation
         bool show_gui_; ///< Flag if the gui is loaded
+        rclcpp::Subscription<geometry_msgs::msg::WrenchStamped>::SharedPtr estimated_wrench_sub_;
+        std::mutex estimated_force_mutex_;
+        std::array<double, 3> estimated_force_tool_{{0.0, 0.0, 0.0}};
 
         // Controller Manager
         std::unique_ptr<hardware_interface::ResourceManager> resource_manager_; ///< Resource manager for hardware interfaces

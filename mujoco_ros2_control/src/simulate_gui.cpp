@@ -47,9 +47,22 @@
 
 #include "mujoco_ros2_control_simulate_gui/simulate_gui.hpp"
 #include "simulate.cc"
+#include <cmath>
 
 
 namespace mujoco_simulate_gui {
+    void MujocoSimulateGui::setForceArrows(
+            const std::string &body_name,
+            const std::array<double, 3> &applied_world,
+            const std::array<double, 3> &estimated_tool,
+            double scale) {
+        std::lock_guard<std::mutex> lock(force_arrow_mutex_);
+        force_arrow_body_ = body_name;
+        applied_force_world_ = applied_world;
+        estimated_force_tool_ = estimated_tool;
+        force_arrow_scale_ = scale;
+    }
+
     void MujocoSimulateGui::init(mjModel_ *model, mjData_ *data) {
         m = model;
         d = data;
@@ -160,6 +173,61 @@ namespace mujoco_simulate_gui {
             }
 
             sim->Sync();
+
+            std::lock_guard<std::mutex> arrow_lock(force_arrow_mutex_);
+            const int body_id = mj_name2id(m, mjOBJ_BODY, force_arrow_body_.c_str());
+            if (body_id >= 0) {
+                auto append_arrow = [&](const std::array<double, 3> &force_world,
+                                        const float rgba[4],
+                                        const mjtNum start[3]) {
+                    const double magnitude = std::sqrt(
+                        force_world[0] * force_world[0] +
+                        force_world[1] * force_world[1] +
+                        force_world[2] * force_world[2]);
+                    if (magnitude < 1e-6 || sim->scn.ngeom >= sim->scn.maxgeom) return;
+                    mjtNum end[3] = {
+                        start[0] + force_arrow_scale_ * force_world[0],
+                        start[1] + force_arrow_scale_ * force_world[1],
+                        start[2] + force_arrow_scale_ * force_world[2]};
+                    mjvGeom *geom = sim->scn.geoms + sim->scn.ngeom++;
+                    mjv_initGeom(geom, mjGEOM_ARROW, nullptr, nullptr, nullptr, rgba);
+                    // mjv_initGeom intentionally initializes only the geometry and
+                    // material fields.  A scene slot can still contain metadata
+                    // from the model geom that occupied it on the previous frame.
+                    // Mark this explicitly as a decoration so category filtering,
+                    // picking and segmentation treat it consistently every frame.
+                    geom->objtype = mjOBJ_UNKNOWN;
+                    geom->objid = -1;
+                    geom->category = mjCAT_DECOR;
+                    geom->segid = -1;
+                    mjv_connector(geom, mjGEOM_ARROW, 0.015, start, end);
+                };
+
+                const mjtNum *rotation = d->xmat + 9 * body_id;
+                const mjtNum *body_position = d->xpos + 3 * body_id;
+                // Keep both arrows at the tool, but separate them along the
+                // tool-frame Y axis to prevent overlapping arrow surfaces from
+                // fighting for the same depth-buffer pixels.
+                constexpr mjtNum kArrowSeparation = 0.02;
+                mjtNum applied_start[3];
+                mjtNum estimated_start[3];
+                for (int row = 0; row < 3; ++row) {
+                    const mjtNum offset = kArrowSeparation * rotation[3 * row + 1];
+                    applied_start[row] = body_position[row] + offset;
+                    estimated_start[row] = body_position[row] - offset;
+                }
+                std::array<double, 3> estimated_world{};
+                for (int row = 0; row < 3; ++row) {
+                    for (int col = 0; col < 3; ++col) {
+                        estimated_world[row] +=
+                            rotation[3 * row + col] * estimated_force_tool_[col];
+                    }
+                }
+                const float applied_color[4] = {1.0f, 0.2f, 0.05f, 1.0f};
+                const float estimated_color[4] = {0.1f, 0.45f, 1.0f, 1.0f};
+                append_arrow(applied_force_world_, applied_color, applied_start);
+                append_arrow(estimated_world, estimated_color, estimated_start);
+            }
         }
         sim->Render();
 
