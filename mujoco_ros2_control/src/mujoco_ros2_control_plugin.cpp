@@ -73,6 +73,8 @@ MujocoRos2Control::MujocoRos2Control(rclcpp::Node::SharedPtr &node) : nh_(node) 
 
   reset_notify_publisher_ = nh_->create_publisher<std_msgs::msg::Empty>(
       "/mujoco_reset_notify", rclcpp::SystemDefaultsQoS());
+  mujoco_joint_state_publisher_ = nh_->create_publisher<sensor_msgs::msg::JointState>(
+      "/mujoco_joint_states", rclcpp::SystemDefaultsQoS());
 
   // create services for play/pause and reset
   mujoco_play_pause_service_ = nh_->create_service<std_srvs::srv::Trigger>(
@@ -99,13 +101,15 @@ MujocoRos2Control::MujocoRos2Control(rclcpp::Node::SharedPtr &node) : nh_(node) 
 
   init_mujoco();
 
-  init_controller_manager();
-
   if (mujoco_model_->nkey > 0) {
     mj_resetDataKeyframe(mujoco_model_, mujoco_data_, 0);
   } else {
     mj_resetData(mujoco_model_, mujoco_data_);
   }
+
+  // Hardware registration applies ros2_control initial qpos and actuator
+  // targets, so it must happen after MuJoCo's reset rather than before it.
+  init_controller_manager();
 
   // compute forward kinematics for new pos
   mj_forward(mujoco_model_, mujoco_data_);
@@ -119,8 +123,9 @@ MujocoRos2Control::MujocoRos2Control(rclcpp::Node::SharedPtr &node) : nh_(node) 
   registerSensors();
 
   if (show_gui_) {
-    mjdata_to_render_ = *mujoco_data_;
-    mj_vis_.init(mujoco_model_, &mjdata_to_render_);
+    // Render the authoritative simulation data. A separate snapshot can drift
+    // from ros2_control state when MuJoCo Simulate synchronizes its UI buffers.
+    mj_vis_.init(mujoco_model_, mujoco_data_);
     mj_vis_.setResetFlag(&reset_requested_);
   }
 
@@ -131,6 +136,9 @@ MujocoRos2Control::MujocoRos2Control(rclcpp::Node::SharedPtr &node) : nh_(node) 
 MujocoRos2Control::~MujocoRos2Control()
 {
   stop_.store(true);
+  if (thread_sim_.joinable()) {
+    thread_sim_.join();
+  }
   for (auto &thread : camera_threads_) {
     thread.join();
   }
@@ -140,18 +148,12 @@ MujocoRos2Control::~MujocoRos2Control()
   if (thread_executor_spin_.joinable()) {
     thread_executor_spin_.join();
   }
-  // deallocate existing mjModel
-  mj_deleteModel(mujoco_model_);
-
-  // deallocate existing mjData
-  mj_deleteData(mujoco_data_);
-
   if (show_gui_) {
     mj_vis_.terminate();
   }
 
-  // join simulation thread
-  thread_sim_.join();
+  mj_deleteData(mujoco_data_);
+  mj_deleteModel(mujoco_model_);
 }
 
 void MujocoRos2Control::render() {
@@ -163,7 +165,7 @@ void MujocoRos2Control::render() {
   }
   std::array<double, 3> applied_force{};
   if (params_.visualize_force_arrows && params_.applied_force.size() == 3) {
-    const double time = mjdata_to_render_.time;
+    const double time = mujoco_data_->time;
     if (time >= params_.applied_force_start_delay &&
         time < params_.applied_force_start_delay + params_.applied_force_duration) {
       std::copy(params_.applied_force.begin(), params_.applied_force.end(), applied_force.begin());
@@ -227,14 +229,14 @@ void MujocoRos2Control::update() {
       }
 
       // Calculate the next mujoco step.
-      {
+      if (show_gui_) {
+        // The viewer and physics engine share the authoritative mjData.
+        // Serialize mj_step with Simulate::Sync and scene generation.
+        mujoco::MutexLock lock(mj_vis_.sim->mtx);
+        mj_step(mujoco_model_, mujoco_data_);
+      } else {
         std::lock_guard<std::mutex> sim_lock(sim_mutex_);
         mj_step(mujoco_model_, mujoco_data_);
-      }
-
-      if (show_gui_) {
-        mujoco::MutexLock lock(mj_vis_.sim->mtx);
-        mjdata_to_render_ = *mujoco_data_;
       }
     }
   }
@@ -249,6 +251,29 @@ void MujocoRos2Control::publish_sim_time() {
     clock_publisher_->msg_.clock.nanosec = std::floor((sim_time - std::floor(sim_time)) * 1e9);
     clock_publisher_->unlockAndPublish();
     last_pub_clock_time_ = sim_time;
+
+    // Publish joint coordinates directly from MuJoCo, bypassing ros2_control.
+    // This is also a useful invariant: the native viewer renders this same
+    // mujoco_data_ object, so these positions must match the displayed pose.
+    sensor_msgs::msg::JointState raw_state;
+    raw_state.header.stamp.sec = std::floor(sim_time);
+    raw_state.header.stamp.nanosec =
+      std::floor((sim_time - std::floor(sim_time)) * 1e9);
+    raw_state.header.frame_id = "mujoco";
+    for (int joint_id = 0; joint_id < mujoco_model_->njnt; ++joint_id) {
+      const char *name = mj_id2name(mujoco_model_, mjOBJ_JOINT, joint_id);
+      if (!name || mujoco_model_->jnt_type[joint_id] == mjJNT_FREE ||
+          mujoco_model_->jnt_type[joint_id] == mjJNT_BALL) {
+        continue;
+      }
+      const int qpos_address = mujoco_model_->jnt_qposadr[joint_id];
+      const int dof_address = mujoco_model_->jnt_dofadr[joint_id];
+      raw_state.name.emplace_back(name);
+      raw_state.position.push_back(mujoco_data_->qpos[qpos_address]);
+      raw_state.velocity.push_back(mujoco_data_->qvel[dof_address]);
+      raw_state.effort.push_back(mujoco_data_->qfrc_actuator[dof_address]);
+    }
+    mujoco_joint_state_publisher_->publish(raw_state);
   }
 }
 

@@ -49,6 +49,9 @@
 #include <mujoco_ros2_control/mujoco_system.hpp>
 
 namespace mujoco_ros2_control {
+    MujocoSystem::~MujocoSystem() {
+        if (inverse_dynamics_data_) mj_deleteData(inverse_dynamics_data_);
+    }
 
     bool MujocoSystem::initSim(
             mjModel *mujoco_model, mjData *mujoco_data,
@@ -96,14 +99,24 @@ namespace mujoco_ros2_control {
                 effort_source_ = EffortSource::CONSTRAINT;
             } else if (source == "external") {
                 effort_source_ = EffortSource::EXTERNAL;
+            } else if (source == "total_actuation") {
+                effort_source_ = EffortSource::TOTAL_ACTUATION;
             } else {
                 RCLCPP_ERROR(
                     rclcpp::get_logger("mujoco_system"),
-                    "Unknown effort_source '%s'; expected actuator, applied, constraint, or external.",
+                    "Unknown effort_source '%s'.",
                     source.c_str());
                 return false;
             }
         }
+        const auto gravity_compensation_parameter =
+            hardware_info.hardware_parameters.find("gravity_compensation");
+        gravity_compensation_ = gravity_compensation_parameter !=
+            hardware_info.hardware_parameters.end() &&
+            gravity_compensation_parameter->second == "true";
+        inverse_dynamics_bias_.resize(mujoco_model_->nv, 0.0);
+        applied_force_scratch_.resize(mujoco_model_->nv, 0.0);
+        inverse_dynamics_data_ = mj_makeData(mujoco_model_);
 
         registerJoints(hardware_info, urdf_model_ptr->joints_);
         sensors_.registerSensors(mujoco_model, hardware_info, state_interfaces_);
@@ -284,6 +297,11 @@ namespace mujoco_ros2_control {
                 }
             }
 
+            // Initialize state only. qpos0 is MuJoCo's compiled reference
+            // configuration; changing it to the requested pose makes those
+            // angles render as zero-relative joint motion.
+            mujoco_data_->qpos[joint.mujoco_qpos_addr] = joint.position;
+
             if (joints.at(joint.name)->mimic != nullptr) {
                 if (joints.find(joints.at(joint.name)->mimic->joint_name) == joints.end()) {
                     RCLCPP_WARN(rclcpp::get_logger("mujoco_system"),
@@ -340,6 +358,10 @@ namespace mujoco_ros2_control {
                       gainprm[0] == -1*biasprm[1] && gainprm[1] == 0 && gainprm[2] == 0 &&
                       biasprm[0] == 0 && biasprm[2] == 0) {
                 joints_[joint_name].actuators.insert(std::pair<ControlMethod, int>(POSITION, mujoco_actuator_id));
+                // mj_resetData initializes actuator controls to zero. Restore
+                // the ros2_control initial target immediately so the robot is
+                // held at the selected pose before the first controller cycle.
+                mujoco_data_->ctrl[mujoco_actuator_id] = joints_[joint_name].position_command;
                 RCLCPP_INFO(rclcpp::get_logger(actuator_name), "added position actuator for joint: %s", joints_[joint_name].name.c_str());
             } else if(dynprm[0]  == 1 && dynprm[1] == 0 && dynprm[2]  == 0 &&
                       gainprm[0] == -1*biasprm[2] && gainprm[1] == 0 && gainprm[2] == 0 &&
@@ -461,6 +483,17 @@ namespace mujoco_ros2_control {
                 "Released force-test actuator at simulation time %.3f s.",
                 mujoco_data_->time);
         }
+        if (effort_source_ == EffortSource::TOTAL_ACTUATION) {
+            // Recompute uncompensated gravity/Coriolis bias. qfrc_bias can hold
+            // the post-compensation residual after an implicit MuJoCo step.
+            mju_copy(inverse_dynamics_data_->qpos, mujoco_data_->qpos, mujoco_model_->nq);
+            mju_copy(inverse_dynamics_data_->qvel, mujoco_data_->qvel, mujoco_model_->nv);
+            mju_zero(inverse_dynamics_data_->qacc, mujoco_model_->nv);
+            mju_zero(inverse_dynamics_data_->qfrc_applied, mujoco_model_->nv);
+            mju_zero(inverse_dynamics_data_->ctrl, mujoco_model_->nu);
+            mj_forward(mujoco_model_, inverse_dynamics_data_);
+            mj_rne(mujoco_model_, inverse_dynamics_data_, 0, inverse_dynamics_bias_.data());
+        }
         // read the joint states
         for (auto& joint_item : joints_) {
             JointData& joint = joint_item.second;
@@ -481,6 +514,10 @@ namespace mujoco_ros2_control {
                     joint.effort = mujoco_data_->qfrc_constraint[joint.mujoco_dofadr]
                                  + mujoco_data_->qfrc_applied[joint.mujoco_dofadr];
                     break;
+                case EffortSource::TOTAL_ACTUATION:
+                    joint.effort = mujoco_data_->qfrc_actuator[joint.mujoco_dofadr]
+                                 + inverse_dynamics_bias_[joint.mujoco_dofadr];
+                    break;
             }
         }
 
@@ -492,6 +529,16 @@ namespace mujoco_ros2_control {
     hardware_interface::return_type MujocoSystem::write(
             const rclcpp::Time &time,
             const rclcpp::Duration &period) {
+        if (gravity_compensation_) {
+            // Feed forward MuJoCo's generalized bias force (gravity plus
+            // velocity-dependent bias). The fake torque sensor reports this
+            // together with position-servo effort as total motor actuation.
+            for (auto &joint_item : joints_) {
+                const auto &joint = joint_item.second;
+                mujoco_data_->qfrc_applied[joint.mujoco_dofadr] =
+                    mujoco_data_->qfrc_bias[joint.mujoco_dofadr];
+            }
+        }
         for (const auto &mj : mimiced_joints_) {
             joints_.at(mj.joint).control_methods = joints_.at(mj.mimiced_joint).control_methods;
             joints_.at(mj.joint).position_command = joints_.at(mj.mimiced_joint).position_command * mj.mimic_multiplier + mj.mimic_offset;
@@ -520,11 +567,10 @@ namespace mujoco_ros2_control {
 
                 // check if an actuator is available
                 if (actuators.find(POSITION) != actuators.end()) {
-                    // write to actuator ctrl
-                    if (position != joint.last_command) {
-                        joint.last_command = position;
-                        mujoco_data_->ctrl[actuators[POSITION]] = position;
-                    }
+                    // Always restore the target: MuJoCo reset operations clear
+                    // ctrl independently of ros2_control's cached last command.
+                    joint.last_command = position;
+                    mujoco_data_->ctrl[actuators[POSITION]] = position;
                 } else {
                     pid.position = true;
                     double position_error = position - mujoco_data_->qpos[joint.mujoco_qpos_addr];

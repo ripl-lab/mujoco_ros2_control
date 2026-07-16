@@ -47,7 +47,6 @@
 
 #include "mujoco_ros2_control_simulate_gui/simulate_gui.hpp"
 #include "simulate.cc"
-#include <cmath>
 
 
 namespace mujoco_simulate_gui {
@@ -145,6 +144,8 @@ namespace mujoco_simulate_gui {
         // set VSync to initial value
         sim->platform_ui->SetVSync(sim->vsync);
 
+        // Loading creates render targets and must happen after the OpenGL
+        // context and UI framebuffer have been initialized.
         sim->LoadOnRenderThread();
 
         // anchor wall/sim time for measured-slowdown computation
@@ -228,6 +229,7 @@ namespace mujoco_simulate_gui {
                 append_arrow(applied_force_world_, applied_color, applied_start);
                 append_arrow(estimated_world, estimated_color, estimated_start);
             }
+
         }
         sim->Render();
 

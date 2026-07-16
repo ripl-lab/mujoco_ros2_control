@@ -88,6 +88,7 @@
 #include "geometry_msgs/msg/pose.hpp"
 #include "geometry_msgs/msg/wrench_stamped.hpp"
 #include "rosgraph_msgs/msg/clock.hpp"
+#include "sensor_msgs/msg/joint_state.hpp"
 #include "std_srvs/srv/trigger.hpp"
 
 // URDF
@@ -256,6 +257,7 @@ namespace mujoco_ros2_control
 
 
         rclcpp::Publisher<std_msgs::msg::Empty>::SharedPtr reset_notify_publisher_; ///< Notifies subscribers (e.g. the policy node) that the sim was reset
+        rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr mujoco_joint_state_publisher_;
 
         // Mujoco ros services
         rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr mujoco_play_pause_service_; ///< Service to pause the Mujoco simulation
@@ -284,7 +286,6 @@ namespace mujoco_ros2_control
         std::thread thread_sim_; ///< RT thread to run simulation on
 
         // Visualization class
-        mjData mjdata_to_render_{}; ///< Snapshot of mjData for rendering, non-RT
         std::atomic<bool> reset_requested_{false}; ///< Flag to defer reset to sim thread
 
         std::atomic<bool> running_{true}; ///< Headless run/pause flag.

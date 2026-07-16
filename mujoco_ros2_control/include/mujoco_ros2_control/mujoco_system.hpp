@@ -91,6 +91,7 @@ namespace mujoco_ros2_control {
      */
     class MujocoSystem : public MujocoSystemInterface {
     public:
+        ~MujocoSystem() override;
         /**
          * @brief Callback function for the on_init lifecycle event.
          *
@@ -261,7 +262,7 @@ namespace mujoco_ros2_control {
          */
         struct JointData {
             std::string name;  ///< Name of the joint.
-            double lower_limit = std::numeric_limits<double>::min();  ///< Lower limit of the joint position.
+            double lower_limit = std::numeric_limits<double>::lowest();  ///< Lower limit of the joint position.
             double upper_limit = std::numeric_limits<double>::max();  ///< Upper limit of the joint position.
             double velocity_limit = std::numeric_limits<double>::max();  ///< Limit on the joint velocity.
             double acceleration_limit = std::numeric_limits<double>::max();  ///< Limit on the joint acceleration.
@@ -275,7 +276,7 @@ namespace mujoco_ros2_control {
             double velocity_command;  ///< Commanded velocity for the joint.
             double acceleration_command;  ///< Commanded acceleration for the joint.
             double effort_command;  ///< Commanded effort to be applied to the joint.
-            double last_command; ///< Last command;
+            double last_command = std::numeric_limits<double>::quiet_NaN(); ///< Last command;
             std::map<ControlMethod, int> actuators;  ///< Mapping of control methods to actuator IDs.
             std::vector<hardware_interface::CommandInterface *> command_interfaces;  ///< Command interfaces associated with the joint.
             std::vector<hardware_interface::StateInterface *> state_interfaces;  ///< State interfaces associated with the joint.
@@ -324,8 +325,12 @@ namespace mujoco_ros2_control {
          */
         std::vector<hardware_interface::CommandInterface> command_interfaces_;
 
-        enum class EffortSource { EXTERNAL, ACTUATOR, APPLIED, CONSTRAINT };
+        enum class EffortSource { EXTERNAL, ACTUATOR, APPLIED, CONSTRAINT, TOTAL_ACTUATION };
         EffortSource effort_source_{EffortSource::EXTERNAL};
+        bool gravity_compensation_{false};
+        std::vector<mjtNum> inverse_dynamics_bias_;
+        std::vector<mjtNum> applied_force_scratch_;
+        mjData *inverse_dynamics_data_{nullptr};
 
         double pid_control(double kp, double ki, double kd, double error, double last_error, double dt);
 
