@@ -228,6 +228,22 @@ void MujocoRos2Control::update() {
         controller_manager_->write(sim_time_ros, sim_period);
       }
 
+      // Apply the requested test torque directly to the selected body. MuJoCo
+      // stores body wrenches as [force_xyz, torque_xyz] in world coordinates.
+      const int wrench_body_id = mj_name2id(
+        mujoco_model_, mjOBJ_BODY, params_.force_arrow_body.c_str());
+      if (wrench_body_id >= 0 && params_.applied_torque.size() == 3) {
+        mjtNum *body_wrench = mujoco_data_->xfrc_applied + 6 * wrench_body_id;
+        body_wrench[3] = 0.0;
+        body_wrench[4] = 0.0;
+        body_wrench[5] = 0.0;
+        const double elapsed = mujoco_data_->time;
+        if (elapsed >= params_.applied_force_start_delay &&
+            elapsed < params_.applied_force_start_delay + params_.applied_force_duration) {
+          std::copy(params_.applied_torque.begin(), params_.applied_torque.end(), body_wrench + 3);
+        }
+      }
+
       // Calculate the next mujoco step.
       if (show_gui_) {
         // The viewer and physics engine share the authoritative mjData.

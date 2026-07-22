@@ -69,6 +69,11 @@ mujoco_ros2_control:
     default_value: [0.0, 0.0, 0.0],
     description: "Applied fixture force expressed in world coordinates."
   }
+  applied_torque: {
+    type: double_array,
+    default_value: [0.0, 0.0, 0.0],
+    description: "Timed external torque applied to force_arrow_body in world coordinates."
+  }
   applied_force_start_delay: {
     type: double,
     default_value: 0.0,
