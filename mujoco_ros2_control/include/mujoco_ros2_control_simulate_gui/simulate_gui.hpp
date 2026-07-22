@@ -89,6 +89,15 @@ namespace mujoco_simulate_gui {
          * It also swaps the OpenGL buffers, processes GUI events, and calls GLFW callbacks.
          */
         void update();
+
+        /**
+         * Apply the mouse perturbation selected in the Simulate window.
+         *
+         * The caller must hold sim->mtx.  The upstream Simulate executable
+         * invokes these functions from its physics loop; ros2_control owns the
+         * physics loop here, so it must do the same immediately before mj_step.
+         */
+        void applyPerturbation();
         /**
          * Terminate the MuJoCo visualization.
          * This method frees the memory allocated for the visualization data structures.

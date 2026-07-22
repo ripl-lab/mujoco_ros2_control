@@ -249,6 +249,7 @@ void MujocoRos2Control::update() {
         // The viewer and physics engine share the authoritative mjData.
         // Serialize mj_step with Simulate::Sync and scene generation.
         mujoco::MutexLock lock(mj_vis_.sim->mtx);
+        mj_vis_.applyPerturbation();
         mj_step(mujoco_model_, mujoco_data_);
       } else {
         std::lock_guard<std::mutex> sim_lock(sim_mutex_);

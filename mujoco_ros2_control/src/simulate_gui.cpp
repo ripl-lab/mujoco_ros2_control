@@ -161,6 +161,17 @@ namespace mujoco_simulate_gui {
         sim.reset();
     }
 
+    void MujocoSimulateGui::applyPerturbation() {
+        if (!sim || !m || !d) return;
+
+        // Simulate::Sync processes picking and mouse motion on the render
+        // thread. Apply the resulting perturbation on the physics thread, just
+        // as MuJoCo's stock PhysicsLoop does. This keeps a drag active at the
+        // simulation rate even when rendering is slower than mj_step.
+        mjv_applyPerturbPose(m, d, &pert, 0);
+        mjv_applyPerturbForce(m, d, &pert);
+    }
+
     void MujocoSimulateGui::update() {
         glfwMakeContextCurrent(ui_window);
         {
